@@ -958,6 +958,21 @@ export function createBackendWith(deps: BackendCoreDeps): Backend {
         }
       }
       if (archived > 0) {
+        // 归档已完成：把这封邮件还没执行的投递任务标记完成，避免 dispatcher 再拿已改名的临时文件去复制（TMP_MISSING → 待重试）
+        try {
+          for (const d of repos.listDeliveriesByMessage(messageId)) {
+            if (d.state === 'pending' || d.state === 'copying' || d.state === 'retry_wait' || d.state === 'failed') {
+              repos.markDeliveryDone(d.id, {
+                savedPath: d.saved_path ?? d.target_path,
+                savedName: d.saved_name ?? '',
+                size: d.size ?? 0,
+                sha256: ''
+              })
+            }
+          }
+        } catch {
+          /* ignore */
+        }
         archiveLog.info(`归档完成 #${messageId}：${archived} 个文件，解压 ${extracted} 个${errors.length ? `；错误：${errors.slice(0, 3).join('；')}` : ''}`)
         phase('已完成归档，正在回信…')
         repos.updateMessageStatus(messageId, archived > 0 ? 'done' : 'failed', errors.length ? errors.join('；') : null)
@@ -972,6 +987,22 @@ export function createBackendWith(deps: BackendCoreDeps): Backend {
           }
         }
       }
+      emit({
+        type: 'download:progress',
+        progress: {
+          messageId,
+          attachmentId: -messageId,
+          filename: '已归档完成',
+          received: 1,
+          total: 1,
+          percent: 100,
+          state: archived > 0 ? 'done' : 'failed',
+          attempt: 1,
+          bytesPerSec: 0,
+          message: archived > 0 ? '归档完成，进度条即将消失' : errors[0] ?? '归档失败',
+          updatedAt: Date.now()
+        }
+      })
       return {
         ok: archived > 0,
         archived,

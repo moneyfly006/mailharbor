@@ -219,12 +219,29 @@ export function AppProvider({ children }: { children: ReactNode }): JSX.Element 
           break
         case 'log': {
           const e2 = e.entry
+          if (e2.level === 'debug') break
+          if (/已连接|IDLE|代理|拉取完成|search uid|调度器已|已暂停|已恢复|首次接入|垃圾邮件|恢复卡住|规则|未命中|类型不符/.test(e2.text)) break
+          const keep = /下载|解压|重命名|复制|归档|收到新邮件|收到邮件|回信|附件|失败|错误|取消/.test(e2.text) || e2.level === 'error' || e2.level === 'warn'
+          if (!keep) break
           const level = e2.level === 'error' ? 'error' : e2.level === 'warn' ? 'warn' : 'info'
           addLog(`[${e2.scope}] ${e2.text}`, level)
           break
         }
         case 'download:progress': {
           const p = e.progress
+          // 完成/归档完成：把这封邮件相关的所有进度卡片都清掉（下载卡片与归档阶段卡片可能用不同 attachmentId）
+          const finished =
+            p.state === 'done' ||
+            p.state === 'failed' ||
+            /归档完成|已归档完成|已完成归档/.test(p.message ?? '')
+          if (finished) {
+            const timer = setTimeout(() => {
+              setDownloads((list) => list.filter((d) => d.messageId !== p.messageId))
+            }, 1200)
+            downloadTimers.current.set(p.attachmentId, timer)
+            if (p.state === 'failed') bump('records')
+            if (p.state === 'failed') return
+          }
           {
             // 按阶段/每 10% 记录一条，避免每 300ms 刷屏
             const prev = progressLogAt.current.get(p.attachmentId)
@@ -247,17 +264,7 @@ export function AppProvider({ children }: { children: ReactNode }): JSX.Element 
             if (p.state === 'failed') return rest
             return [...rest, p].slice(-6)
           })
-          // done 状态保留 4 秒后消失（让用户看到 100%）
-          if (p.state === 'done') {
-            const timer = setTimeout(() => {
-              setDownloads((list) => list.filter((d) => d.attachmentId !== p.attachmentId))
-              downloadTimers.current.delete(p.attachmentId)
-            }, 4000)
-            downloadTimers.current.set(p.attachmentId, timer)
-          }
-          if (p.state === 'failed') {
-            bump('records')
-          }
+          if (finished) break
           break
         }
         default:

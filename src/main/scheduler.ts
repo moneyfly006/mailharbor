@@ -464,7 +464,14 @@ export class Scheduler {
         uidValidity: account.uidValidity,
         maxMessages: 25
       })
-      this.log.info(`[debug] 拉取完成：lastUid=${account.lastUid} 新邮件 ${messages.length} 封（UID: ${messages.map((m) => m.uid).join(',') || '-'}）`)
+      this.log.debug(`拉取完成：lastUid=${account.lastUid} 新邮件 ${messages.length} 封（UID: ${messages.map((m) => m.uid).join(',') || '-'}）`)
+      if (messages.length > 0) {
+        const titles = messages
+          .slice(0, 8)
+          .map((m) => (m as { subject?: string }).subject || '(无主题)')
+          .join('、')
+        this.log.info(`收到新邮件 ${messages.length} 封（${account.email}）：${titles}${messages.length > 8 ? ' 等' : ''}`)
+      }
 
       let lastUid = account.lastUid
       for (const msg of messages) {
