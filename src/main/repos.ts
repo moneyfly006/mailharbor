@@ -782,6 +782,8 @@ export function resetMessageForDownloadRetry(messageId: number): { accountId: nu
   const ts = now()
   db().prepare("UPDATE messages SET status='queued', error=NULL, reply_status='pending', updated_at=? WHERE id=?").run(ts, messageId)
   db().prepare("UPDATE attachments SET status='pending', error=NULL, updated_at=? WHERE message_id=?").run(ts, messageId)
+  // 关键：清掉旧的投递记录。否则重试下载成功后，聚合状态仍会被「上次失败的投递」拖成待重试。
+  db().prepare('DELETE FROM deliveries WHERE message_id=?').run(messageId)
   return { accountId: row.account_id, imapUid: row.imap_uid }
 }
 
