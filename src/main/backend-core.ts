@@ -5,7 +5,7 @@
  * 假 Provider / 假 SMTP 发送函数，从而端到端验证「收信 → 匹配 → 下载 → 扇出 → 记录 → 回信」。
  */
 import { EventEmitter } from 'node:events'
-import { mkdirSync, statSync } from 'node:fs'
+import { mkdirSync, statSync, existsSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { copyIntoDir } from './file-writer'
 import { extractArchiveTo, isArchiveFile } from './archive'
@@ -1017,6 +1017,21 @@ export function createBackendWith(deps: BackendCoreDeps): Backend {
       return { ok: r.processed > 0, message: r.processed > 0 ? undefined : '重新识别失败，请稍后再试' }
     },
     async retryDownload(messageId: number): Promise<{ ok: boolean; message?: string }> {
+      const row = repos.getMessage(messageId)
+      if (!row) return { ok: false, message: '找不到这封邮件' }
+      // 已下载完成、本地临时文件还在 → 只重试投递（归档），不重新下载几百 MB
+      const downloaded = repos
+        .listAttachmentsByMessage(messageId)
+        .find((a) => a.status === 'downloaded' && a.tmp_path && existsSync(a.tmp_path))
+      if (downloaded) {
+        const changed = repos.resetDeliveriesForRetry(messageId)
+        if (changed > 0) {
+          repos.updateMessageStatus(messageId, 'queued', null)
+          emit({ type: 'dashboard:changed' })
+          await dispatcher.retryDelivery(messageId)
+          return { ok: true }
+        }
+      }
       const target = repos.resetMessageForDownloadRetry(messageId)
       if (!target) return { ok: false, message: '找不到这封邮件' }
       emit({ type: 'dashboard:changed' })
