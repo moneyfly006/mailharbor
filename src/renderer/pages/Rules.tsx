@@ -29,7 +29,19 @@ import { messageStatusMeta, modeLabel, scopeLabel } from '../lib/status'
 import { useApp } from '../state/app-state'
 import '../styles/screens/rules.css'
 
-const ALL_FILE_TYPES = ['zip', 'rar', '7z', 'tar', 'tar.gz', 'tgz', 'gz', 'bz2', 'xz', 'tif', 'tiff', 'jpg', 'png', 'pdf']
+const ALL_FILE_TYPES = ['zip', 'rar', '7z', 'tar', 'tar.gz', 'tgz', 'gz', 'bz2', 'xz', 'tif', 'tiff', 'jpg', 'jpeg', 'png', 'pdf', 'psd', 'ai']
+
+/** 自定义扩展名：逗号/空格/分号分隔，去点、去重、小写 */
+function parseCustomTypes(text: string): string[] {
+  return Array.from(
+    new Set(
+      (text || '')
+        .split(/[,，;；\s]+/)
+        .map((x) => x.trim().toLowerCase().replace(/^\./, ''))
+        .filter((x) => x.length > 0 && /^[a-z0-9][a-z0-9._-]*$/.test(x))
+    )
+  )
+}
 
 const PRESET_RULES: Array<{ keyword: string; path: string; required: boolean }> = [
   { keyword: '原图+手机壳', path: 'D:\\POD\\生产\\手机壳', required: true },
@@ -53,6 +65,8 @@ interface Draft {
   scope: MatchScope
   mode: MatchMode
   fileTypes: string[]
+  /** 用户手填的扩展名（逗号分隔，如 cdr, eps, svg） */
+  customTypes: string
   autoReply: boolean
   priority: number
   targets: TargetDraft[]
@@ -80,7 +94,10 @@ function draftFromRule(rule: Rule): Draft {
     enabled: rule.enabled,
     scope: rule.scope,
     mode: rule.mode,
-    fileTypes: [...rule.fileTypes],
+    fileTypes: rule.fileTypes.filter((ft) => ALL_FILE_TYPES.includes(ft)),
+    customTypes: rule.fileTypes
+      .filter((ft) => !ALL_FILE_TYPES.includes(ft))
+      .join(', '),
     autoReply: rule.autoReply,
     priority: rule.priority,
     targets: rule.targets.map(targetDraftFrom),
@@ -99,6 +116,7 @@ function blankDraft(priority: number): Draft {
     scope: 'subject',
     mode: 'exact',
     fileTypes: [...ALL_FILE_TYPES],
+    customTypes: '',
     autoReply: true,
     priority,
     targets: [{ path: '', required: true, health: 'unknown', freeBytes: null, totalBytes: null }],
@@ -614,7 +632,9 @@ export function Rules(): JSX.Element {
       pushToast('warn', '目标路径不能为空')
       return
     }
-    if (draft.fileTypes.length === 0) {
+    const customTypes = parseCustomTypes(draft.customTypes)
+    const mergedTypes = Array.from(new Set([...draft.fileTypes.filter((x) => ALL_FILE_TYPES.includes(x)), ...customTypes]))
+    if (mergedTypes.length === 0) {
       setFormError('请至少选择一种附件类型')
       pushToast('warn', '请至少选择一种附件类型', '不选任何类型会让这条规则永远命中却无法归档')
       return
@@ -629,7 +649,7 @@ export function Rules(): JSX.Element {
       scope: draft.scope,
       mode: draft.mode,
       priority: draft.priority,
-      fileTypes: draft.fileTypes,
+      fileTypes: mergedTypes,
       autoReply: draft.autoReply,
       targets: draft.targets.map((t) => ({ id: t.id, path: t.path.trim(), required: t.required }))
     }
@@ -1255,6 +1275,27 @@ export function Rules(): JSX.Element {
                           </button>
                         )
                       })}
+                    </div>
+                    <div className="custom-types">
+                      <label className="custom-types-label" htmlFor="rule-custom-types">
+                        自定义扩展名
+                      </label>
+                      <input
+                        id="rule-custom-types"
+                        className="input"
+                        placeholder="如 cdr, eps, svg, webp（逗号分隔，可留空）"
+                        value={draft.customTypes}
+                        onChange={(e) => {
+                          const v = e.target.value
+                          setDraft((prev) => (prev ? { ...prev, customTypes: v } : prev))
+                          setDirty(true)
+                        }}
+                      />
+                      <span className="custom-types-hint">
+                        {parseCustomTypes(draft.customTypes).length > 0
+                          ? `将接收：${parseCustomTypes(draft.customTypes).map((x) => x.toUpperCase()).join(' / ')}`
+                          : '匹配时会按后缀识别，可填任意格式；不区分大小写'}
+                      </span>
                     </div>
                   </div>
                   <div className="ar-block">

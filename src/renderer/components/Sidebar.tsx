@@ -42,12 +42,27 @@ export function Sidebar(): JSX.Element {
   }, [])
 
   const checkUpdate = async (): Promise<void> => {
-    if (!window.mailharbor?.update) return
+    if (!window.mailharbor?.update) {
+      pushToast('warn', '当前环境不支持检查更新', '请使用安装版（Setup 安装包）运行')
+      return
+    }
     setUpdateBusy(true)
     try {
       const st = await window.mailharbor.update.check()
       if (st) setUpdateState(st)
       if (st?.status === 'downloaded') await window.mailharbor.update.install()
+      else if (st?.status === 'up-to-date') {
+        pushToast('success', '已是最新版本', st.message ?? '当前版本已是最新')
+      } else if (st?.status === 'error') {
+        pushToast('error', '检查更新失败', st.message ?? '请检查网络后重试')
+      } else if (st?.status === 'idle') {
+        // 开发运行模式（未安装）下 electron-updater 无法检查
+        pushToast('warn', '开发运行模式', st.message ?? '检查更新只对安装版生效；安装包版本会自动检查')
+      } else if (st?.status === 'checking') {
+        pushToast('success', '正在检查更新…', '发现新版本会自动下载并提示重启')
+      }
+    } catch (e) {
+      pushToast('error', '检查更新失败', e instanceof Error ? e.message : String(e))
     } finally {
       setUpdateBusy(false)
     }
