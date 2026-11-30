@@ -1042,6 +1042,8 @@ export class ImapSmtpProvider {
       const blockCount = Math.ceil(total / blockSize)
       const endpoint = this.endpoint ?? { host: this.cfg.imapHost, port: this.cfg.imapPort, servername: this.cfg.imapHost }
 
+      // QQ IMAP 对部分 FETCH（source start/maxLength）会返回空段，分块逻辑对它无效：直接走整封下载
+      if (/qq\.com$/i.test(this.cfg.imapHost)) return null
       // 读取续传状态（同一封邮件、同一个 part 才复用）
       let state = readState()
       if (!state || state.total !== total || state.uid !== uid || state.part !== part.partId) {
@@ -1060,7 +1062,11 @@ export class ImapSmtpProvider {
       const fh = await open(emlPath, existsSync(emlPath) ? 'r+' : 'w')
       try {
         await fh.truncate(total)
-        const n = Math.max(2, Math.min(8, Math.floor(connections) || 4))
+        // QQ 邮箱对并发 FETCH 连接很敏感：多连接下分段常被服务器返回空。
+        // 对 QQ 改用单连接顺序分块（仍支持断点续传），避免先失败 15 秒再回退整封下载。
+        const isQq = /qq\.com$/i.test(this.cfg.imapHost)
+        const maxConn = isQq ? 1 : 8
+        const n = Math.max(1, Math.min(maxConn, Math.floor(connections) || 4))
         for (let i = 0; i < n; i++) {
           const c = new ImapFlow(
             imapOptionsOf(this.cfg, {
@@ -1095,9 +1101,23 @@ export class ImapSmtpProvider {
               const start = i * blockSize
               const len = Math.min(blockSize, total - start)
               if (Date.now() > deadline) throw new ProviderError('DOWNLOAD_STALLED', '并行下载超时')
-              const r = await c.fetchOne(String(uid), { source: { start, maxLength: len } }, { uid: true })
-              const buf = (r as { source?: Buffer } | false) && !(r as false) ? (r as { source?: Buffer }).source : undefined
-              if (!buf || buf.length === 0) throw new ProviderError('DOWNLOAD_FAILED', `分段 ${i} 为空`)
+              let buf: Buffer | undefined
+              let lastErr: Error | null = null
+              for (let attempt = 0; attempt < 3; attempt++) {
+                try {
+                  const r = await c.fetchOne(String(uid), { source: { start, maxLength: len } }, { uid: true })
+                  const got = (r as { source?: Buffer } | false) && !(r as false) ? (r as { source?: Buffer }).source : undefined
+                  if (got && got.length > 0) {
+                    buf = got
+                    break
+                  }
+                  lastErr = new ProviderError('DOWNLOAD_FAILED', `分段 ${i} 为空`)
+                } catch (e) {
+                  lastErr = e instanceof Error ? e : new Error(String(e))
+                }
+                if (attempt < 2) await new Promise((r) => setTimeout(r, 700))
+              }
+              if (!buf || buf.length === 0) throw lastErr ?? new ProviderError('DOWNLOAD_FAILED', `分段 ${i} 为空`)
               await fh.write(buf, 0, buf.length, start)
               completed.add(i)
               downloadedBytes += buf.length

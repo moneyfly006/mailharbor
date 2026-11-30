@@ -278,12 +278,47 @@ export async function downloadLinkedFile(options: {
             })
             if (ok) {
               log.info('QQ 中转站多线程下载完成', { url: realUrl.slice(0, 80), bytes: totalBytes })
+              // 通知界面：下载完成（进度卡片随之消失，后续由归档阶段提示）
+              try {
+                options.onProgress({
+                  messageId: options.messageId,
+                  attachmentId: -options.messageId,
+                  filename,
+                  received: totalBytes,
+                  total: totalBytes,
+                  percent: 100,
+                  state: 'done',
+                  attempt: 1,
+                  bytesPerSec: 0,
+                  message: '下载完成',
+                  updatedAt: Date.now()
+                })
+              } catch {
+                /* ignore */
+              }
               rangeActive = false
               finish({ path: savePath, filename })
               return
             }
           } catch (e) {
             log.warn('多线程下载失败，回退浏览器下载', e instanceof Error ? e.message : String(e))
+            try {
+              options.onProgress({
+                messageId: options.messageId,
+                attachmentId: -options.messageId,
+                filename,
+                received: 0,
+                total: totalBytes,
+                percent: null,
+                state: 'failed',
+                attempt: 1,
+                bytesPerSec: 0,
+                message: e instanceof Error ? e.message : String(e),
+                updatedAt: Date.now()
+              })
+            } catch {
+              /* ignore */
+            }
           }
           rangeActive = false
           // 回退：标记后重新点页面下载按钮，让 Chromium 接管
