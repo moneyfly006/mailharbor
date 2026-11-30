@@ -149,11 +149,24 @@ export function createBackendWith(deps: BackendCoreDeps): Backend {
   }
   mkdirSync(deps.tmpDir, { recursive: true })
 
+  let schedulerRef: { reprocess(accountId: number, uids: number[]): Promise<{ processed: number }> } | null = null
   const dispatcher = new Dispatcher({
     emit,
     getSetting: deps.getSetting,
     tmpDir: deps.tmpDir,
-    now
+    now,
+    onTmpMissing: (messageId: number) => {
+      // 本地临时文件被清理/丢失时自动重新下载，用户不用手动点重试
+      try {
+        const target = repos.resetMessageForDownloadRetry(messageId)
+        if (target && schedulerRef) {
+          emit({ type: 'toast', level: 'warn', title: '本地临时文件已丢失', body: '已自动重新下载该附件' })
+          void schedulerRef.reprocess(target.accountId, [target.imapUid]).catch(() => {})
+        }
+      } catch {
+        /* ignore */
+      }
+    }
   })
   const replyService = new ReplyService({
     emit,
@@ -417,6 +430,7 @@ export function createBackendWith(deps: BackendCoreDeps): Backend {
     now,
     createProvider: deps.createProvider
   })
+  schedulerRef = scheduler
 
   // ---------------------------------------------------------------------------
   // 失败自动重试：每 30 秒扫一次 partial/failed 邮件，按退避时间自动重新下载；

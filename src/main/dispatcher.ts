@@ -10,7 +10,7 @@
  */
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { readdir, rm, stat } from 'node:fs/promises'
+import { readdir, rm, stat, mkdir } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import type { MainEvent } from '@shared/types'
 import * as repos from './repos'
@@ -72,7 +72,16 @@ export async function precheckTarget(targetPath: string, neededBytes = 0): Promi
       return { ok: false, code: 'PATH_UNAVAILABLE', message: `目标路径不是文件夹：${targetPath}` }
     }
   } catch {
-    return { ok: false, code: 'PATH_UNAVAILABLE', message: `目标文件夹不可用（盘未挂载或无权限）：${targetPath}` }
+    // 目录不存在时自动创建（首次使用新目标路径/文件夹被删）；创建失败才算不可用
+    try {
+      await mkdir(targetPath, { recursive: true })
+      const st2 = await stat(targetPath)
+      if (!st2.isDirectory()) {
+        return { ok: false, code: 'PATH_UNAVAILABLE', message: `目标路径不是文件夹：${targetPath}` }
+      }
+    } catch {
+      return { ok: false, code: 'PATH_UNAVAILABLE', message: `目标文件夹不可用（盘未挂载或无权限）：${targetPath}` }
+    }
   }
   const space = await diskFree(targetPath)
   if (!space) return { ok: false, code: 'PATH_UNAVAILABLE', message: `无法读取磁盘剩余空间：${targetPath}` }
@@ -94,6 +103,8 @@ export interface DispatcherDeps {
   now?: () => number
   logger?: Logger
   concurrency?: number
+  /** 本地临时附件丢失时的自动补救（重新下载这封邮件） */
+  onTmpMissing?: (messageId: number) => void
 }
 
 export class Dispatcher {
@@ -192,7 +203,12 @@ export class Dispatcher {
         error: '本地临时附件已丢失，无法投递（可在这条记录上点重试）',
         attempts
       })
-      this.log.warn(`delivery #${row.id} 临时文件缺失：${attachment?.tmp_path ?? '-'}`)
+      this.log.warn(`delivery #${row.id} 临时文件缺失：${attachment?.tmp_path ?? '-'}，触发自动重新下载`)
+      try {
+        this.deps.onTmpMissing?.(messageId)
+      } catch {
+        /* ignore */
+      }
       this.afterDelivery(row, 'delivery:changed')
       return
     }
@@ -236,6 +252,21 @@ export class Dispatcher {
       return
     } catch (e) {
       const { code, message } = classifyCopyError(e)
+      if (code === 'FILE_BUSY') {
+        // 同名文件被占用：后台自动重试覆盖（同名必须覆盖，不改名、不算失败）
+        const attempts = row.attempts + 1
+        const wait = Math.min(60_000, 3_000 * Math.min(20, attempts))
+        repos.markDeliveryRetry(row.id, {
+          errorCode: 'FILE_BUSY',
+          error: '目标同名文件正被其他程序占用，软件会自动重试覆盖（关闭该文件后会立即成功）',
+          nextRetryAt: this.now() + wait,
+          attempts
+        })
+        this.log.warn(`投递 #${row.id} 同名文件被占用，${Math.round(wait / 1000)} 秒后自动重试覆盖：${message}`)
+        this.afterDelivery(row, 'delivery:changed')
+        this.deps.emit({ type: 'dashboard:changed' })
+        return
+      }
       if (PATH_CODES.has(code)) {
         // 路径/权限/空间问题：不消耗 attempts
         repos.markDeliveryRetry(row.id, {

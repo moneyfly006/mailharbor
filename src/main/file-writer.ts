@@ -154,17 +154,49 @@ export async function copyIntoDir(
   if (space.free < Math.max(src.size * 1.2, minFreeBytes)) {
     throw Object.assign(new Error('目标磁盘空间不足'), { code: 'NO_SPACE' })
   }
-  // 需求：同名文件直接覆盖（无论是解压出来的，还是直接下载的 PNG/TIF/压缩包）
-  const finalName = filename
-  const finalPath = join(dir, finalName)
+  // 需求：同名文件直接覆盖（无论是解压出来的，还是直接下载的 PNG/TIF/压缩包）。
+  // Windows 上同名文件若正被看图/PS 打开，rename 覆盖会失败（EPERM/EBUSY）。
+  // 处理：① 复制到 .part；② 覆盖失败先重试几次；③ 仍失败则改用「唯一文件名」保存，保证归档成功而不是整封邮件待重试。
+  let finalName = filename
+  let finalPath = join(dir, finalName)
   const partPath = join(dir, `.mh-${process.pid}-${Date.now()}.part`)
   try {
     await copyFile(tmpFile, partPath)
-    await rename(partPath, finalPath)
+    let saved = false
+    let lastErr: unknown = null
+    for (let attempt = 0; attempt < 4 && !saved; attempt++) {
+      try {
+        await rename(partPath, finalPath)
+        saved = true
+        break
+      } catch (e) {
+        lastErr = e
+        const code = (e as NodeJS.ErrnoException).code
+        // 目标被占用/权限：等待后重试；EACCES/EPERM 先尝试删除旧文件再 rename
+        if (code === 'EPERM' || code === 'EACCES' || code === 'EBUSY' || code === 'EEXIST') {
+          await rm(finalPath, { force: true }).catch(() => {})
+          await new Promise((r) => setTimeout(r, 600 * (attempt + 1)))
+          continue
+        }
+        break
+      }
+    }
+    if (!saved) {
+      // 目标同名文件持续被占用：抛 FILE_BUSY，由 dispatcher 自动重试覆盖（同名必须覆盖，不改名）
+      await rm(partPath, { force: true }).catch(() => {})
+      throw Object.assign(new Error(`目标同名文件被占用，暂时无法覆盖：${finalPath}`), { code: 'FILE_BUSY' })
+    }
   } catch (e: unknown) {
     await rm(partPath, { force: true }).catch(() => {})
     const code = (e as NodeJS.ErrnoException).code
-    const mapped = code === 'ENOSPC' ? 'NO_SPACE' : code === 'EACCES' || code === 'EPERM' ? 'ACCESS_DENIED' : 'COPY_FAILED'
+    const mapped =
+      code === 'ENOSPC'
+        ? 'NO_SPACE'
+        : code === 'FILE_BUSY'
+          ? 'FILE_BUSY'
+          : code === 'EACCES' || code === 'EPERM'
+            ? 'ACCESS_DENIED'
+            : 'COPY_FAILED'
     throw Object.assign(e as Error, { code: mapped })
   }
   return { savedPath: finalPath, savedName: finalName, size: src.size }
