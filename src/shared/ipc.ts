@@ -98,8 +98,8 @@ export interface Api {
   }
   gmail: {
     status(): Promise<Array<{ accountId: number; email: string; provider: string; expiry: number | null; daysLeft: number | null; needsReauth: boolean; lastError: string | null }>>
-    startAuth(accountId: number, clientId: string, clientSecret: string): Promise<{ authUrl: string }>
-    reauthorize(accountId: number): Promise<{ authUrl: string }>
+    startAuth(accountId: number, clientId: string, clientSecret: string): Promise<{ authUrl: string; opened?: boolean }>
+    reauthorize(accountId: number): Promise<{ authUrl: string; opened?: boolean }>
     fetchDriveAndArchive(messageId: number): Promise<{ ok: boolean; files?: number; message?: string; archived?: number; extracted?: number }>
     revoke(accountId: number): Promise<void>
     test(accountId: number): Promise<{ ok: boolean; email?: string; message?: string }>

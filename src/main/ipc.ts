@@ -214,16 +214,60 @@ export function registerIpc(context: IpcContext): void {
 
   ipcMain.handle(IPC.gmailStatus, () => requireBackend().gmail.status())
 
+  /**
+   * 打开 Google 授权页：优先系统浏览器；Windows 上没有默认浏览器时会报 0x483，
+   * 此时改用应用内授权窗口（回调仍走 127.0.0.1 loopback），保证授权流程可用。
+   */
+  const openAuthPage = (authUrl: string, parent: BrowserWindow | null): boolean => {
+    try {
+      void shell.openExternal(authUrl)
+      return true
+    } catch {
+      /* 没有默认浏览器关联，回退应用内窗口 */
+    }
+    try {
+      const win = new BrowserWindow({
+        width: 1000,
+        height: 780,
+        parent: parent ?? undefined,
+        modal: false,
+        autoHideMenuBar: true,
+        show: true,
+        title: 'Google 账号授权',
+        webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
+      })
+      const closeIfCallback = (url: string): void => {
+        if (url.startsWith('http://127.0.0.1')) {
+          setTimeout(() => {
+            if (!win.isDestroyed()) win.destroy()
+          }, 800)
+        }
+      }
+      win.webContents.on('will-navigate', (_e, url) => closeIfCallback(url))
+      win.webContents.on('did-navigate', (_e, url) => closeIfCallback(url))
+      win.webContents.on('did-fail-load', () => {
+        if (!win.isDestroyed()) win.destroy()
+      })
+      setTimeout(() => {
+        if (!win.isDestroyed()) win.destroy()
+      }, 5 * 60_000)
+      void win.loadURL(authUrl).catch(() => {})
+      return true
+    } catch {
+      return false
+    }
+  }
+
   ipcMain.handle(IPC.gmailAuthStart, async (_e, accountId: number, clientId: string, clientSecret: string) => {
     const session = await requireBackend().gmail.startAuth(Number(accountId), String(clientId ?? '').trim(), String(clientSecret ?? '').trim())
-    await shell.openExternal(session.authUrl)
-    return { authUrl: session.authUrl }
+    const opened = openAuthPage(session.authUrl, context.getWindow())
+    return { authUrl: session.authUrl, opened }
   })
 
   ipcMain.handle(IPC.gmailReauthorize, async (_e, accountId: number) => {
     const r = await requireBackend().gmail.reauthorize(Number(accountId))
-    await shell.openExternal(r.authUrl)
-    return r
+    const opened = openAuthPage(r.authUrl, context.getWindow())
+    return { ...r, opened }
   })
 
   ipcMain.handle(IPC.gmailRevoke, (_e, accountId: number) => {

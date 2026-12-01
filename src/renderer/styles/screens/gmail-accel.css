@@ -117,3 +117,30 @@
   border-color: rgba(168, 52, 31, 0.35);
   background: #FDF1EE;
 }
+
+/* 无法自动打开浏览器时显示授权链接 */
+.ga-manual {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px dashed var(--color-accent, #C8422D);
+  border-radius: 6px;
+  background: #FFF9F6;
+}
+
+.ga-manual-title {
+  font-size: 12.5px;
+  color: var(--color-accent, #C8422D);
+  margin-bottom: 6px;
+}
+
+.ga-manual-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.ga-manual-row .input {
+  flex: 1;
+  min-width: 200px;
+  font-size: 12px;
+}

@@ -26,6 +26,7 @@ export function GmailAccel({ accounts }: { accounts: Account[] }): JSX.Element |
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState<number | null>(null)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const [manualAuthUrl, setManualAuthUrl] = useState('')
 
   const gmailAccounts = accounts.filter((a) => a.preset === 'gmail' || a.preset === 'google_workspace')
 
@@ -57,13 +58,22 @@ export function GmailAccel({ accounts }: { accounts: Account[] }): JSX.Element |
     }
     setBusy(account.id)
     try {
+      let opened = true
       if (authorized) {
         // 已授权过：直接用本机保存的客户端凭据重新授权（例如新增 Drive 权限），不用再填
-        await api.gmail.reauthorize(account.id)
+        const r = await api.gmail.reauthorize(account.id)
+        opened = r?.opened !== false
+        if (r?.authUrl) setManualAuthUrl(r.authUrl)
       } else {
-        await api.gmail.startAuth(account.id, clientId.trim(), clientSecret.trim())
+        const r = await api.gmail.startAuth(account.id, clientId.trim(), clientSecret.trim())
+        opened = r?.opened !== false
+        if (r?.authUrl) setManualAuthUrl(r.authUrl)
       }
-      pushToast('success', '已打开授权页面', '在浏览器登录并点「允许」，完成后这里会自动刷新')
+      if (opened) {
+        pushToast('success', '已打开授权页面', '在浏览器登录并点「允许」，完成后这里会自动刷新')
+      } else {
+        pushToast('warn', '无法自动打开浏览器', '请复制下方「授权链接」到浏览器打开（Windows 未设置默认浏览器）')
+      }
       let elapsed = 0
       if (pollRef.current) clearInterval(pollRef.current)
       pollRef.current = setInterval(async () => {
@@ -103,6 +113,27 @@ export function GmailAccel({ accounts }: { accounts: Account[] }): JSX.Element |
 
   return (
     <section className="card gmail-accel" aria-label="Gmail 加速">
+      {manualAuthUrl ? (
+        <div className="ga-manual">
+          <div className="ga-manual-title">
+            {manualAuthUrl.startsWith('https') ? '授权链接（若没有自动打开浏览器，请复制到浏览器打开）' : ''}
+          </div>
+          <div className="ga-manual-row">
+            <input className="input" readOnly value={manualAuthUrl} onFocus={(e) => e.currentTarget.select()} />
+            <Button
+              size="sm"
+              onClick={() => {
+                void navigator.clipboard
+                  .writeText(manualAuthUrl)
+                  .then(() => pushToast('success', '已复制授权链接', '粘贴到浏览器地址栏打开即可'))
+                  .catch(() => pushToast('warn', '复制失败', '请手动选中复制'))
+              }}
+            >
+              复制链接
+            </Button>
+          </div>
+        </div>
+      ) : null}
       <div className="ga-hd">
         <h2>Gmail 加速（API）</h2>
         <span className="ga-note">
