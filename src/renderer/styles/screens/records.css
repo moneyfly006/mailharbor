@@ -585,10 +585,10 @@
   margin-left: auto;
 }
 
-/* 操作列：超大附件两个按钮 + 重试按钮，给足宽度避免文字重叠 */
+/* 操作列：重新识别 + 图标按钮 + 重试下载，给足宽度并允许换行，避免文字重叠 */
 .rec-table th:last-child,
 .rec-table td:last-child {
-  min-width: 200px;
+  min-width: 232px;
 }
 
 .rec-table td {
@@ -596,12 +596,16 @@
 }
 
 .rec-table .row-actions {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
+  row-gap: 6px;
+  column-gap: 6px;
+  justify-content: flex-end;
+  align-items: center;
 }
 
 /* 操作列：图标按钮紧凑排列，避免文字重叠 */
 .rec-table td:last-child {
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .icon-btn--accent {

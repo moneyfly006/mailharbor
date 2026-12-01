@@ -721,14 +721,14 @@ export function Records(): JSX.Element {
           ) : (
             <table className="rec-table">
               <colgroup>
-                <col style={{ width: 122 }} />
-                <col style={{ width: 92 }} />
-                <col style={{ width: 150 }} />
-                <col />
-                <col style={{ width: 98 }} />
-                <col style={{ width: 126 }} />
-                <col style={{ width: 86 }} />
                 <col style={{ width: 118 }} />
+                <col style={{ width: 88 }} />
+                <col style={{ width: 140 }} />
+                <col />
+                <col style={{ width: 92 }} />
+                <col style={{ width: 108 }} />
+                <col style={{ width: 92 }} />
+                <col style={{ width: 232 }} />
               </colgroup>
               <thead>
                 <tr>
