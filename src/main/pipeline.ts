@@ -11,6 +11,7 @@ import { BUSINESS_DEFAULT_TYPES, isAllowedAttachment, matchRules } from './rule-
 import { pathExists, sanitizeFilename } from './file-writer'
 import type { InboundAttachment, InboundMessage } from './providers/imap'
 import { createLogger, type Logger } from './log'
+import { markQqLoginWaiting } from './qq-login-wait'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { copyFile, rm, stat } from 'node:fs/promises'
@@ -229,9 +230,21 @@ export class MailPipeline {
             this.deps.dispatcher.schedule()
             return { messageId, status: 'queued', matchedRuleIds: rules.map((rule) => rule.id), deliveryCount: items.length, skipped: false }
           } catch (error) {
-            const message = error instanceof Error ? error.message : 'QQ 中转站下载失败'
+            const raw = error instanceof Error ? error.message : String(error ?? '未知错误')
+            // 登录失效是最常见原因：给出可操作提示，并加入「需要登录 QQ 网页」等待队列（登录后自动重试）
+            const loginIssue = /登录|未发起下载|文件云盘|请先登录|登录QQ邮箱/i.test(raw)
+            let message: string
+            if (loginIssue) {
+              message = 'QQ 网页登录已过期：请点顶部横幅「登录 QQ 网页」，登录关闭后会自动重新下载'
+              const qq = repos.listAccounts().find((a) => a.preset === 'qq' && a.enabled)
+              if (qq) markQqLoginWaiting(messageId, qq.id)
+              this.log.warn(`QQ 超大附件需要登录（#${messageId}）：${raw}`)
+            } else {
+              message = raw || 'QQ 中转站下载失败'
+              this.log.warn(`QQ 超大附件下载失败（#${messageId}）：${raw}`)
+            }
             repos.updateMessageStatus(messageId, 'failed', message)
-            repos.updateMessageReplyStatus(messageId, 'disabled', '中转站下载失败')
+            repos.updateMessageReplyStatus(messageId, 'disabled', '超大附件下载失败，不自动回信')
             this.emitRecord(messageId)
             return fallbackOutcome(messageId, 'failed')
           } finally {
