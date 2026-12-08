@@ -25,6 +25,7 @@ import { testSmtpConnection } from './smtp'
 import { GmailApiClient } from './gmail/client'
 import { DriveDownloader, extractDriveFileIds } from './gmail/drive'
 import { downloadControl } from './download-control'
+import { markQqLoginWaiting, takeQqLoginWaiting } from './qq-login-wait'
 import { startGmailAuth } from './gmail/oauth'
 import { resolveProxy } from './net/proxy'
 import type { TestResultLine } from '@shared/types'
@@ -582,6 +583,8 @@ export function createBackendWith(deps: BackendCoreDeps): Backend {
         const m = e instanceof Error ? e.message : String(e)
         // QQ 登录失效/链接失效：不要每 30 分钟重试一次，标记失败并提示用户重新登录
         if (/登录|未发起下载|文件云盘|失效|过期/.test(m)) {
+          const qq = repos.listAccounts().find((a) => a.preset === 'qq' && a.enabled)
+          if (qq) markQqLoginWaiting(row.id, qq.id)
           repos.updateMessageStatus(row.id, 'failed', `超大附件下载失败：${m}。请到「邮箱账户」页重新登录 QQ 网页后点「重试下载」`)
           repos.bumpMessageAutoRetry(row.id, Date.now() + 24 * 3600_000)
           emit({ type: 'toast', level: 'warn', title: 'QQ 网页登录可能已过期', body: '请到「邮箱账户」页点「登录 QQ 网页」重新扫码，然后点「重试下载」' })
@@ -1051,6 +1054,27 @@ export function createBackendWith(deps: BackendCoreDeps): Backend {
       emit({ type: 'dashboard:changed' })
       const r = await scheduler.reprocess(target.accountId, [target.imapUid])
       return { ok: r.processed > 0, message: r.processed > 0 ? undefined : '重新下载失败，请稍后再试' }
+    },
+    /** 登录窗口关闭后：自动重试所有等待 QQ 登录的超大附件 */
+    async retryQqWaiting(): Promise<number> {
+      const list = takeQqLoginWaiting()
+      let n = 0
+      for (const item of list) {
+        try {
+          const target = repos.resetMessageForDownloadRetry(item.messageId)
+          if (target) {
+            await scheduler.reprocess(target.accountId, [target.imapUid])
+            n++
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      if (n > 0) {
+        emit({ type: 'toast', level: 'success', title: '已重新下载超大附件', body: `正在重新处理 ${n} 封邮件` })
+        emit({ type: 'dashboard:changed' })
+      }
+      return n
     },
     async retryMessage(messageId: number, deliveryId?: number): Promise<void> {
       await dispatcher.retryDelivery(messageId, deliveryId)

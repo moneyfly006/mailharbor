@@ -10,6 +10,7 @@ import { seedDefaultRulesIfEmpty } from './seed'
 import { registerIpc, disposeIpc, buildDashboard } from './ipc'
 import { createBackend } from './backend'
 import { setLogSink } from './log'
+import { setQqLoginWaitNotifier } from './qq-login-wait'
 import { createUpdater, getUpdateState } from './updater'
 import type { Backend } from './services'
 import type { MainEvent } from '@shared/types'
@@ -57,6 +58,8 @@ async function bootstrap(): Promise<void> {
 
   openDb()
   app.setAppUserModelId('com.mailharbor.app')
+
+  setQqLoginWaitNotifier((count) => broadcast({ type: 'qq:login-needed', count }))
 
   // 主进程日志镜像到渲染层「日志」弹窗：只保留用户关心的内容（收信 / 下载 / 解压 / 重命名复制 / 归档 / 回信 / 错误），
   // 轮询、连接、代理、规则命中这类调试信息不显示。

@@ -43,6 +43,8 @@ interface AppContextValue {
   /** 实时日志（下载/归档/收信/回信/错误），下载记录页底部展示 */
   liveLogs: LiveLogItem[]
   clearLogs: () => void
+  /** 有 N 封超大附件需要登录 QQ 网页 */
+  qqLoginNeeded: number
   /** 手动重试「下载失败」的邮件 */
   retryDownload: (messageId: number) => Promise<void>
   pushToast: (level: ToastLevel, title: string, body?: string) => void
@@ -63,6 +65,7 @@ export function AppProvider({ children }: { children: ReactNode }): JSX.Element 
   const [toasts, setToasts] = useState<ToastItem[]>([])
   const [downloads, setDownloads] = useState<DownloadProgress[]>([])
   const [liveLogs, setLiveLogs] = useState<LiveLogItem[]>([])
+  const [qqLoginNeeded, setQqLoginNeeded] = useState(0)
   const logSeq = useRef(0)
   const lastLogKey = useRef('')
   const progressLogAt = useRef<Map<number, { pct: number; message: string }>>(new Map())
@@ -217,6 +220,11 @@ export function AppProvider({ children }: { children: ReactNode }): JSX.Element 
           bump('accounts')
           void loadDashboard()
           break
+        case 'qq:login-needed': {
+          setQqLoginNeeded(e.count)
+          if (e.count > 0) addLog(`有 ${e.count} 封超大附件需要登录 QQ 网页后自动下载`, 'warn')
+          break
+        }
         case 'log': {
           const e2 = e.entry
           if (e2.level === 'debug') break
@@ -290,6 +298,7 @@ export function AppProvider({ children }: { children: ReactNode }): JSX.Element 
       downloads,
       liveLogs,
       clearLogs,
+      qqLoginNeeded,
       retryDownload,
       pushToast,
       dismissToast

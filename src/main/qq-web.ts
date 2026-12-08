@@ -28,7 +28,7 @@ function qqLoginUrl(value: string): boolean {
     || host === 'accounts.qq.com' || host === 'open.weixin.qq.com'
 }
 
-export async function openQqLogin(accountId: number, parent: BrowserWindow): Promise<void> {
+export async function openQqLogin(accountId: number, parent: BrowserWindow, onClosed?: () => void): Promise<void> {
   const existing = loginWindows.get(accountId)
   if (existing && !existing.isDestroyed()) {
     existing.show()
@@ -50,7 +50,16 @@ export async function openQqLogin(accountId: number, parent: BrowserWindow): Pro
     }
   })
   loginWindows.set(accountId, window)
-  window.once('closed', () => loginWindows.delete(accountId))
+  window.once('closed', () => {
+    loginWindows.delete(accountId)
+    if (onClosed) {
+      try {
+        onClosed()
+      } catch {
+        /* ignore */
+      }
+    }
+  })
   window.on('page-title-updated', (event) => event.preventDefault())
   window.webContents.on('will-navigate', (event) => {
     if (!qqLoginUrl(event.url)) event.preventDefault()

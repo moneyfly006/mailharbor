@@ -49,7 +49,7 @@ function buildPages(current: number, total: number): Array<number | '…'> {
 }
 
 export function Records(): JSX.Element {
-  const { api, pushToast, refreshDashboard, refresh, bump, downloads, retryDownload } = useApp()
+  const { api, pushToast, refreshDashboard, refresh, bump, downloads, retryDownload, qqLoginNeeded, dashboard } = useApp()
   const [accounts, setAccounts] = useState<Account[]>([])
   const [result, setResult] = useState<ListRecordsResult | null>(null)
   const [loading, setLoading] = useState(true)
@@ -550,7 +550,33 @@ export function Records(): JSX.Element {
 
 
 
+{qqLoginNeeded > 0 ? (
+        <div className="qq-login-banner">
+          <Icon name="alert" size={14} />
+          <span>
+            有 <b>{qqLoginNeeded}</b> 封超大附件需要登录 QQ 网页才能下载（登录窗口关闭后会自动重新下载）
+          </span>
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() => {
+              const qq = (dashboard?.accounts ?? []).find((a) => a.preset === 'qq')
+              if (qq) {
+                void api.accounts.qqLogin(qq.id).then((r) => {
+                  if (!r.ok) pushToast('warn', '打开登录窗口失败', r.message ?? '请到邮箱账户页重试')
+                })
+              } else {
+                pushToast('warn', '没有 QQ 账户', '请先添加 QQ 邮箱账户')
+              }
+            }}
+          >
+            登录 QQ 网页
+          </Button>
+        </div>
+      ) : null}
+
       {downloads.length > 0 ? (
+
         <section className="dl-progress" aria-label="附件下载进度">
           {downloads.map((d) => (
             <div className="dlp-item" key={d.attachmentId}>

@@ -71,6 +71,8 @@ export interface Backend {
   retryDownload(messageId: number): Promise<{ ok: boolean; message?: string }>
   /** 重试指定邮件的失败投递（deliveryId 省略=全部失败项） */
   retryMessage(messageId: number, deliveryId?: number): Promise<void>
+  /** 登录窗口关闭后：自动重试所有等待 QQ 登录的超大附件 */
+  retryQqWaiting(): Promise<number>
   /** 应用启动时调用一次 */
   init(): Promise<void> | void
   dispose(): Promise<void> | void

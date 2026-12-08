@@ -388,5 +388,7 @@ export type MainEvent =
   | { type: 'update:changed'; state: UpdateState }
   | { type: 'download:progress'; progress: DownloadProgress }
   | { type: 'gmail:auth'; accountId: number; authorized: boolean; error?: string }
+  /** 有 N 封超大附件需要登录 QQ 网页（横幅提示 + 登录后自动重试） */
+  | { type: 'qq:login-needed'; count: number }
   /** 主进程日志镜像（渲染层「日志」弹窗展示） */
   | { type: 'log'; entry: { at: number; level: 'debug' | 'info' | 'warn' | 'error'; scope: string; text: string } }

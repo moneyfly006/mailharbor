@@ -18,6 +18,7 @@ import { downloadLinkedFile } from './link-download'
 import { downloadControl } from './download-control'
 import { extractDriveFileIds } from './gmail/drive'
 import { openQqLogin } from './qq-web'
+import { markQqLoginWaiting } from './qq-login-wait'
 
 export interface IpcContext {
   getBackend: () => Backend | null
@@ -130,7 +131,14 @@ export function registerIpc(context: IpcContext): void {
       return { ok: false, message: '找不到 QQ 邮箱账户' }
     }
     try {
-      await openQqLogin(id, parent)
+      // 登录窗口关闭后：自动重试所有「等待登录」的超大附件（不需要用户逐条点重试）
+      await openQqLogin(id, parent, () => {
+        setTimeout(() => {
+          void requireBackend()
+            .retryQqWaiting()
+            .catch(() => {})
+        }, 1500)
+      })
       setSetting(`qqWebEnabled:${id}`, true)
       return { ok: true }
     } catch (error) {
@@ -410,8 +418,15 @@ export function registerIpc(context: IpcContext): void {
         if (/登录已过期|登录QQ邮箱|请先登录/.test(msg)) {
           const qq = repos.listAccounts().find((a) => a.preset === 'qq' && a.enabled)
           if (qq) {
+            markQqLoginWaiting(messageId, qq.id)
             try {
-              await openQqLogin(qq.id, window)
+              await openQqLogin(qq.id, window, () => {
+                setTimeout(() => {
+                  void requireBackend()
+                    .retryQqWaiting()
+                    .catch(() => {})
+                }, 1500)
+              })
             } catch {
               /* ignore */
             }
