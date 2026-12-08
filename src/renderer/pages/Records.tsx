@@ -22,6 +22,17 @@ import '../styles/screens/records.css'
 
 type StatusFilter = 'all' | 'done' | 'partial' | 'ignored'
 
+/** 从投递/附件里取出「为什么要重试」的具体原因，直接显示在状态列 */
+function recordFailureReason(row: RecordRow): string | null {
+  for (const a of row.attachments) {
+    for (const d of a.deliveries) {
+      if ((d.state === 'failed' || d.state === 'retry_wait') && d.error) return d.error
+    }
+    if (a.state === 'failed' && a.extractError) return a.extractError
+  }
+  return row.error ?? null
+}
+
 const STATUS_OPTIONS: Array<{ value: StatusFilter; label: string }> = [
   { value: 'all', label: '全部' },
   { value: 'done', label: '已归档' },
@@ -871,6 +882,16 @@ export function Records(): JSX.Element {
                                     : '下载中…'}
                                 </span>
                               ) : null}
+                              {(() => {
+                                if (row.status === 'done' || row.status === 'ignored_type' || row.status === 'ignored_no_keyword') return null
+                                const reason = recordFailureReason(row)
+                                if (!reason) return null
+                                return (
+                                  <span className="status-reason" title={reason}>
+                                    {reason}
+                                  </span>
+                                )
+                              })()}
                             </div>
                           )
                         })()}
