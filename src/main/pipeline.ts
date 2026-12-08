@@ -223,6 +223,8 @@ export class MailPipeline {
                 targetPath: target.path, required: target.required
               })
             }
+            // 下载成功：清掉上一次失败遗留的 error，避免记录还显示旧原因
+            repos.updateMessageStatus(messageId, 'queued', null)
             repos.createDeliveries(items)
             repos.updateMessageReplyStatus(messageId, this.initialReplyStatus(account, msg, rules), null)
             this.emitRecord(messageId)

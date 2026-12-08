@@ -63,7 +63,7 @@ async function bootstrap(): Promise<void> {
 
   // 主进程日志镜像到渲染层「日志」弹窗：只保留用户关心的内容（收信 / 下载 / 解压 / 重命名复制 / 归档 / 回信 / 错误），
   // 轮询、连接、代理、规则命中这类调试信息不显示。
-  const KEEP_LOG = /下载|解压|重命名|复制|归档|收到新邮件|收到邮件|回信|附件|失败|错误|取消/
+  const KEEP_LOG = /下载|解压|重命名|复制|归档|落盘|投递|收到新邮件|收到邮件|回信|附件|失败|错误|取消/
   const DROP_LOG = /已连接|IDLE|代理|拉取完成|search uid|调度器已|已暂停|已恢复|首次接入|垃圾邮件|恢复卡住|规则|未命中|类型不符|探测|will-download/
   setLogSink((entry) => {
     if (entry.level === 'debug') return

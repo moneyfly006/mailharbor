@@ -229,7 +229,7 @@ export function AppProvider({ children }: { children: ReactNode }): JSX.Element 
           const e2 = e.entry
           if (e2.level === 'debug') break
           if (/已连接|IDLE|代理|拉取完成|search uid|调度器已|已暂停|已恢复|首次接入|垃圾邮件|恢复卡住|规则|未命中|类型不符/.test(e2.text)) break
-          const keep = /下载|解压|重命名|复制|归档|收到新邮件|收到邮件|回信|附件|失败|错误|取消/.test(e2.text) || e2.level === 'error' || e2.level === 'warn'
+          const keep = /下载|解压|重命名|复制|归档|落盘|投递|收到新邮件|收到邮件|回信|附件|失败|错误|取消/.test(e2.text) || e2.level === 'error' || e2.level === 'warn'
           if (!keep) break
           const level = e2.level === 'error' ? 'error' : e2.level === 'warn' ? 'warn' : 'info'
           addLog(`[${e2.scope}] ${e2.text}`, level)
