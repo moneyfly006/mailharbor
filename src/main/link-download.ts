@@ -143,6 +143,8 @@ export async function downloadLinkedFile(options: {
   let clickAttempts = 0
   let firstClickAt = 0
   let settled = false
+  /** 超时/取消后置位：让正在进行的 Range 下载循环尽快停止，避免超时后还在后台继续写文件 */
+  let aborted = false
   /** 已进入多线程 Range 下载（此时 item 为 null，但下载确实在进行，不能被「90 秒未开始」误杀） */
   let rangeActive = false
   let finishRef: ((file: { path: string; filename: string } | null, error?: Error) => void) | null = null
@@ -193,7 +195,7 @@ export async function downloadLinkedFile(options: {
         cookies: cookieHeader,
         dest,
         isPaused: options.isPaused,
-        isCancelled: options.isCancelled,
+        isCancelled: () => aborted || (options.isCancelled?.() ?? false),
         connections: Math.max(2, Math.min(32, options.connections ?? 8)),
         onProgress: (received, total) => {
           options.onProgress({
@@ -330,6 +332,7 @@ export async function downloadLinkedFile(options: {
       finishRef = finish
       if (settled) return
       settled = true
+      aborted = true
       activeLinkedDownloads.delete(options.messageId)
       qqCapturedUrls.delete(options.messageId)
       stopAutoClick()
@@ -392,7 +395,7 @@ export async function downloadLinkedFile(options: {
               cookies: cookieHeader,
               dest: savePath,
               isPaused: options.isPaused,
-              isCancelled: options.isCancelled,
+              isCancelled: () => aborted || (options.isCancelled?.() ?? false),
               connections: Math.max(2, Math.min(32, options.connections ?? 8)),
               onProgress: (received, total) => {
                 options.onProgress({
@@ -532,7 +535,16 @@ export async function downloadLinkedFile(options: {
       }
     }, 5000)
     if (background) {
-      totalTimer = setTimeout(() => finish(null, new Error('QQ 中转站下载超时')), background.timeoutMs)
+      totalTimer = setTimeout(
+        () =>
+          finish(
+            null,
+            new Error(
+              `QQ 中转站下载超时（超过 ${Math.round(background.timeoutMs / 60000)} 分钟）：文件较大或 QQ 限速，请到「下载设置」把超时调大（2–4 小时）后重试`
+            )
+          ),
+        background.timeoutMs
+      )
       let clicked = false
       let checking = false
       const start = Date.now()

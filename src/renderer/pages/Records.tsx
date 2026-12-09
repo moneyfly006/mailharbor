@@ -85,7 +85,7 @@ export function Records(): JSX.Element {
       .get()
       .then((s) =>
         setDlSettings({
-          timeoutSec: Number(s.downloadTimeoutSec ?? 900),
+          timeoutSec: Number(s.downloadTimeoutSec ?? 3600),
           attempts: Number(s.downloadAttempts ?? 3),
           extract: s.extractArchives !== false,
           chunkMB: Number(s.downloadChunkSizeMB ?? 2),
@@ -99,7 +99,7 @@ export function Records(): JSX.Element {
       )
       .catch(() =>
         setDlSettings({
-          timeoutSec: 900, attempts: 3, extract: true, chunkMB: 2, parallel: true, conn: 4,
+          timeoutSec: 3600, attempts: 3, extract: true, chunkMB: 2, parallel: true, conn: 4,
           spam: true, autoRetry: true, gmail: true, conns: 8
         })
       )
@@ -399,11 +399,13 @@ export function Records(): JSX.Element {
               >
                 <option value={300}>5 分钟</option>
                 <option value={600}>10 分钟</option>
-                <option value={900}>15 分钟（推荐）</option>
+                <option value={900}>15 分钟</option>
                 <option value={1800}>30 分钟</option>
-                <option value={3600}>60 分钟</option>
+                <option value={3600}>1 小时（推荐）</option>
+                <option value={7200}>2 小时（适合超大文件）</option>
+                <option value={14400}>4 小时（QQ 限速大文件）</option>
               </select>
-              <span className="dls-help">超时后自动重试；大文件建议 30–60 分钟</span>
+              <span className="dls-help">超时后自动重试；QQ 超大附件限速严重，几 GB 文件建议 2–4 小时</span>
             </div>
 
             <div className="dls-item">

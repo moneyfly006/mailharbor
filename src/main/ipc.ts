@@ -346,7 +346,7 @@ export function registerIpc(context: IpcContext): void {
           messageId,
           background: {
             dest: join(app.getPath('temp'), 'mailharbor', `qq-link-${messageId}.part`),
-            timeoutMs: Math.max(60, Number(settings.downloadTimeoutSec) || 900) * 1000
+            timeoutMs: Math.max(60, Number(settings.downloadTimeoutSec) || 3600) * 1000
           },
           connections: Math.max(2, Math.min(32, Number(settings.downloadConnections) || 8)),
           isPaused: () => downloadControl.isPaused(messageId),

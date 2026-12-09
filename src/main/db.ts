@@ -130,7 +130,7 @@ export const DEFAULT_SETTINGS: Record<string, unknown> = {
   replyAccountId: null,
   retryMaxAttempts: 8,
   downloadAttempts: 3,
-  downloadTimeoutSec: 900,
+  downloadTimeoutSec: 3600,
   downloadChunkSizeMB: 2,
   scanSpam: true,
   gmailApiAccel: true,

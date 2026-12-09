@@ -529,7 +529,7 @@ export class MailPipeline {
       )
       // 弱网/大附件：自动重试若干次（每次重新发 FETCH，进度从 0 开始）
       const maxAttempts = Math.max(1, Number(this.setting<number>('downloadAttempts') ?? 3))
-      const timeoutMs = Math.max(60, Number(this.setting<number>('downloadTimeoutSec') ?? 900)) * 1000
+      const timeoutMs = Math.max(60, Number(this.setting<number>('downloadTimeoutSec') ?? 3600)) * 1000
       const chunkMB = Number(this.setting<number>('downloadChunkSizeMB'))
       const chunkSize = ([1, 2, 4, 8, 16].includes(chunkMB) ? chunkMB : 2) * 1024 * 1024
       // 大附件多连接并行（把整封邮件切段，在 N 条连接上同时取，再本地解析附件）
