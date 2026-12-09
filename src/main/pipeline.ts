@@ -234,7 +234,8 @@ export class MailPipeline {
           } catch (error) {
             const raw = error instanceof Error ? error.message : String(error ?? '未知错误')
             // 登录失效是最常见原因：给出可操作提示，并加入「需要登录 QQ 网页」等待队列（登录后自动重试）
-            const loginIssue = /登录|未发起下载|文件云盘|请先登录|登录QQ邮箱/i.test(raw)
+            const loginIssue =
+              /登录已过期|登录失效|请先登录|未发起下载|登录QQ邮箱/i.test(raw) && !/页面改版|自动点击未触发/.test(raw)
             let message: string
             if (loginIssue) {
               message = 'QQ 网页登录已过期：请点顶部横幅「登录 QQ 网页」，登录关闭后会自动重新下载'

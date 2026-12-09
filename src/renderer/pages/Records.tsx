@@ -912,7 +912,7 @@ export function Records(): JSX.Element {
                               重试 {primaryFail.drive}
                             </Button>
                           ) : null}
-                          {row.status === 'manual_needed' ? (
+                          {row.status === 'manual_needed' || (row.status === 'failed' && row.links.length > 0) ? (
                             <>
                               {row.links.length > 0 ? (
                                 <>

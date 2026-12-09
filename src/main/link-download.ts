@@ -135,34 +135,42 @@ export async function downloadLinkedFile(options: {
         finishRef?.(null, new Error('QQ 网页登录已过期，请到「邮箱账户」页点「登录 QQ 网页」重新扫码登录后再试'))
         return
       }
-      const rect = (await win.webContents.executeJavaScript(
+      const found = (await win.webContents.executeJavaScript(
         `(() => {
           const visible = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden' };
+          const text = (el) => (el.textContent || '').trim();
           const nodes = [...document.querySelectorAll('a, button, [role="button"], div, span')];
-          const exact = nodes.filter((el) => visible(el) && (el.textContent || '').trim() === '下载' && el.children.length === 0);
-          const target = exact[0] || nodes.find((el) => visible(el) && (el.textContent || '').trim() === '下载');
+          const labels = ['下载','下载文件','普通下载','立即下载','下载附件','直接下载','高速下载','保存到本地'];
+          let target = nodes.find((el) => visible(el) && labels.includes(text(el)) && el.children.length === 0);
+          if (!target) target = nodes.find((el) => visible(el) && /下载/.test(text(el)) && text(el).length <= 8 && el.children.length === 0);
+          if (!target) {
+            // QQMail Drive 改版：页面是文件列表，没有「下载」按钮 → 点文件名（触发下载/预览页）
+            const fileRe = /\.(zip|rar|7z|tar|gz|tif|tiff|jpg|jpeg|png|pdf|psd|ai|cdr|eps)$/i;
+            target = nodes.find((el) => visible(el) && fileRe.test(text(el)) && text(el).length < 120 && el.children.length === 0);
+          }
           if (!target) return null;
           const r = target.getBoundingClientRect();
-          return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+          return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), label: text(target).slice(0, 50) };
         })()`,
         true
-      )) as { x: number; y: number } | null
-      if (rect && rect.x > 0 && rect.y > 0) {
+      )) as { x: number; y: number; label: string } | null
+      if (found && found.x > 0 && found.y > 0) {
         if (!firstClickAt) firstClickAt = Date.now()
-        win.webContents.sendInputEvent({ type: 'mouseMove', x: rect.x, y: rect.y })
-        win.webContents.sendInputEvent({ type: 'mouseDown', x: rect.x, y: rect.y, button: 'left', clickCount: 1 })
-        win.webContents.sendInputEvent({ type: 'mouseUp', x: rect.x, y: rect.y, button: 'left', clickCount: 1 })
-        log.info('已用真实鼠标点击页面「下载」按钮', { x: rect.x, y: rect.y })
+        win.webContents.sendInputEvent({ type: 'mouseMove', x: found.x, y: found.y })
+        win.webContents.sendInputEvent({ type: 'mouseDown', x: found.x, y: found.y, button: 'left', clickCount: 1 })
+        win.webContents.sendInputEvent({ type: 'mouseUp', x: found.x, y: found.y, button: 'left', clickCount: 1 })
+        log.info(`已用真实鼠标点击页面元素「${found.label}」`, { x: found.x, y: found.y })
         clickAttempts++
-        if (clickAttempts >= 2) stopAutoClick()
+        if (clickAttempts >= 4) stopAutoClick()
         return
       }
       const clicked = (await win.webContents.executeJavaScript(
         `(() => {
           const visible = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden' };
+          const text = (el) => (el.textContent || '').trim();
           const nodes = [...document.querySelectorAll('a, button, [role="button"], div, span')];
-          const cands = nodes.filter((el) => visible(el) && (el.textContent || '').trim() === '下载');
-          const target = cands[0] || nodes.find((el) => visible(el) && (el.textContent || '').trim().startsWith('下载'));
+          const target = nodes.find((el) => visible(el) && /^(下载|下载文件|普通下载|立即下载|下载附件|直接下载|高速下载|保存到本地)$/.test(text(el)))
+            || nodes.find((el) => visible(el) && /下载/.test(text(el)) && text(el).length <= 8)
           if (target) { target.click(); return true }
           return false;
         })()`,
@@ -405,12 +413,23 @@ export async function downloadLinkedFile(options: {
       pageTimer = setInterval(() => {
         // rangeActive：已进入多线程 Range 下载（item 为 null 但下载正在进行），不能被页面 45 秒超时误杀
         if (settled || item || rangeActive || checking || win.isDestroyed()) return
-        if (Date.now() - start > 45_000 && !win.webContents.isLoading()) {
+        if (Date.now() - start > 75_000 && !win.webContents.isLoading()) {
           // 把页面文本摘要带进错误里，便于判断是登录过期、链接失效还是页面结构变化
           void win.webContents
             .executeJavaScript('(() => (document.body && document.body.innerText || "").replace(/\s+/g, " ").slice(0, 180))()')
             .then((text: string) => {
-              finish(null, new Error(`QQ 中转站未发起下载（页面提示：${text || '空白'}）`))
+              if (/QQMail Drive|Normal User|Available until/i.test(text)) {
+                finish(
+                  null,
+                  new Error(
+                    'QQ 中转站已登录，但页面改版（QQMail Drive）导致自动点击未触发下载：请点「在系统浏览器打开链接」手动下载，然后在记录上点「归档已下载的文件」'
+                  )
+                )
+              } else if (/登录QQ邮箱|请先登录/.test(text)) {
+                finish(null, new Error('QQ 网页登录已过期：请点顶部横幅「登录 QQ 网页」，登录关闭后会自动重新下载'))
+              } else {
+                finish(null, new Error(`QQ 中转站未发起下载（页面提示：${text || '空白'}）`))
+              }
             })
             .catch(() => {
               finish(null, new Error('QQ 中转站未发起下载，请检查网页登录和文件有效期'))
