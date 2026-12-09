@@ -14,6 +14,40 @@ const log = createLogger('web-download')
 /** 同一封邮件同时只允许一个网页下载实例，避免多个窗口同时点击/写同一个临时文件 */
 const activeLinkedDownloads = new Set<number>()
 
+/**
+ * QQ 页面加载时会请求真实下载直链（gzc-dfsdown.mail.ftn.qq.com / ftn.qq.com 等）。
+ * 监听 session 请求把这些直链抓出来，就能直接用多线程 HTTP 下载——不依赖页面按钮位置/文案，
+ * QQ 前端改版也不会失效（页面改版只影响按钮，不影响底层下载接口）。
+ */
+const qqCapturedUrls = new Map<number, string[]>()
+let qqCaptureInstalled = false
+
+function installQqDownloadCapture(browserSession: Electron.Session): void {
+  if (qqCaptureInstalled) return
+  qqCaptureInstalled = true
+  try {
+    browserSession.webRequest.onBeforeRequest({ urls: ['*://*.qq.com/*', '*://*.ftn.qq.com/*'] }, (details, callback) => {
+      try {
+        const u = details.url
+        if (/^https:\/\//i.test(u) && /gzc-dfsdown|ftn\.qq\.com|\/ftn\/|download\?/i.test(u) && !/\.(css|js|png|jpg|jpeg|gif|svg|woff2?)(\?|$)/i.test(u)) {
+          for (const id of activeLinkedDownloads) {
+            const list = qqCapturedUrls.get(id) ?? []
+            if (!list.includes(u)) {
+              list.push(u)
+              qqCapturedUrls.set(id, list)
+            }
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+      callback({})
+    })
+  } catch {
+    /* 某些环境不允许注册，忽略（退回按钮点击） */
+  }
+}
+
 function httpsUrl(value: string): URL | null {
   const url = URL.parse(value)
   return url?.protocol === 'https:' && !url.username && !url.password ? url : null
@@ -43,6 +77,7 @@ export async function downloadLinkedFile(options: {
   if (background && !isQq) throw new Error('此链接不属于 QQ 文件中转站')
 
   const browserSession = isQq ? qqWebSession(options.accountId) : session.fromPartition(`attachment-web-${options.accountId}`)
+  if (isQq) installQqDownloadCapture(browserSession)
   browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
   browserSession.setPermissionCheckHandler(() => false)
   const webPreferences = {
@@ -118,9 +153,99 @@ export async function downloadLinkedFile(options: {
       clickTimer = undefined
     }
   }
+  let capturedTried = false
+  const tryCapturedDownload = async (): Promise<boolean> => {
+    const list = qqCapturedUrls.get(options.messageId) ?? []
+    const candidate =
+      list.find((u) => /\.(zip|rar|7z|tar|gz|tif|tiff|jpg|jpeg|png|pdf|psd|ai|cdr|eps)(\?|$)/i.test(u)) ?? list[0]
+    if (!candidate) return false
+    capturedTried = true
+    log.info('抓取到 QQ 中转站真实下载直链，改用多线程直连下载', { url: candidate.slice(0, 100) })
+    try {
+      const cookies = await browserSession.cookies.get({ url: candidate })
+      const cookieHeader = cookies.map((c) => `${c.name}=${c.value}`).join('; ')
+      // 文件名：优先从页面文本里找（如 L鼠标垫-26.11.26(2).zip），否则从 URL 推断
+      let filename = ''
+      try {
+        filename = (await win.webContents.executeJavaScript(
+          `(() => {
+            const t = (document.body && document.body.innerText) || '';
+            const m = t.match(/([^\s/\\]{1,180}\.(?:zip|rar|7z|tar|gz|tif|tiff|jpg|jpeg|png|pdf|psd|ai|cdr|eps))/i);
+            return m ? m[1] : '';
+          })()`,
+          true
+        )) as string
+      } catch {
+        /* ignore */
+      }
+      if (!filename) {
+        try {
+          filename = decodeURIComponent(new URL(candidate).pathname.split('/').pop() || '')
+        } catch {
+          /* ignore */
+        }
+      }
+      if (!filename || !/\./i.test(filename)) filename = 'attachment.bin'
+      const dest = options.background?.dest ?? join(app.getPath('downloads'), 'MailHarbor', randomUUID(), filename)
+      rangeActive = true
+      const ok = await rangeDownload({
+        url: candidate,
+        cookies: cookieHeader,
+        dest,
+        isPaused: options.isPaused,
+        isCancelled: options.isCancelled,
+        connections: Math.max(2, Math.min(32, options.connections ?? 8)),
+        onProgress: (received, total) => {
+          options.onProgress({
+            messageId: options.messageId,
+            attachmentId: -options.messageId,
+            filename,
+            received,
+            total,
+            percent: total > 0 ? Math.min(100, Math.round((received / total) * 1000) / 10) : null,
+            state: 'active',
+            attempt: 1,
+            bytesPerSec: 0,
+            message: `直链多线程下载（${Math.max(2, Math.min(32, options.connections ?? 8))} 连接）`,
+            updatedAt: Date.now()
+          })
+        }
+      })
+      rangeActive = false
+      if (ok) {
+        options.onProgress({
+          messageId: options.messageId,
+          attachmentId: -options.messageId,
+          filename,
+          received: 1,
+          total: 1,
+          percent: 100,
+          state: 'done',
+          attempt: 1,
+          bytesPerSec: 0,
+          message: '下载完成',
+          updatedAt: Date.now()
+        })
+        finishRef?.({ path: dest, filename })
+        return true
+      }
+      capturedTried = false
+      return false
+    } catch (e) {
+      rangeActive = false
+      capturedTried = false
+      log.warn('直链下载失败，回退按钮点击', e instanceof Error ? e.message : String(e))
+      return false
+    }
+  }
+
   const autoClickDownload = async (): Promise<void> => {
     if (win.isDestroyed() || settled) return
     try {
+      // 0) 优先：页面已经加载出真实下载直链 → 直接多线程下载（不依赖按钮/文案，改版免疫）
+      if (isQq && !capturedTried && (qqCapturedUrls.get(options.messageId)?.length ?? 0) > 0) {
+        if (await tryCapturedDownload()) return
+      }
       // 先拿到按钮在页面里的坐标，再用真实鼠标事件点击：
       // 纯 JS click() 没有用户手势，Chromium 会拦截由此触发的下载。
       const loginNeeded = (await win.webContents.executeJavaScript(
@@ -206,6 +331,7 @@ export async function downloadLinkedFile(options: {
       if (settled) return
       settled = true
       activeLinkedDownloads.delete(options.messageId)
+      qqCapturedUrls.delete(options.messageId)
       stopAutoClick()
       clearInterval(pageTimer)
       clearTimeout(totalTimer)
