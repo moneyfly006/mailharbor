@@ -34,12 +34,12 @@ export function createBackendImpl(ctx: { bus: EventEmitter }): Backend {
     getSetting,
     tmpDir: join(app.getPath('temp'), 'mailharbor'),
     linkedFiles: {
-      // QQ 超大附件链接（wx.mail.qq.com / ftn.qq.com）只要本机有任一已登录的 QQ 网页会话即可下载，
+      // QQ 超大附件链接（wx.mail.qq.com / ftn.qq.com）都用 Chromium 打开 func=4 直传页下载，
+      // 分享链接本身不需要登录；优先用已登录的 QQ 网页会话（私人链接需要），没有就用收到邮件的账户。
       // 不要求「收到这封邮件的账户」是 QQ 账户——Gmail 收到 QQ 超大附件链接也能自动下载。
-      supports: (_account, url) => qqFileLink(url) && qqSessionAccountId() !== null,
+      supports: (_account, url) => qqFileLink(url),
       download: (_accountId, messageId, url, dest) => {
-        const sid = qqSessionAccountId()
-        if (!sid) throw new Error('还没有登录 QQ 网页，请到「邮箱账户」页点「登录 QQ 网页」')
+        const sid = qqSessionAccountId() ?? _accountId
         return downloadLinkedFile({
           accountId: sid,
           messageId,

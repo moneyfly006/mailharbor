@@ -40,11 +40,11 @@ export function messageStatusMeta(s: MessageStatus): BadgeMeta {
     case 'queued':
       return { tone: 'info', label: '处理中', spinner: true }
     case 'partial':
-      return { tone: 'warn', label: '自动重试中' }
+      return { tone: 'warn', label: '部分路径失败' }
     case 'done':
       return { tone: 'ok', label: '已归档' }
     case 'failed':
-      return { tone: 'bad', label: '自动重试中' }
+      return { tone: 'bad', label: '下载失败' }
     case 'ignored_type':
       return { tone: 'neutral', label: '类型不符' }
     case 'manual_needed':

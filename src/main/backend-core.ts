@@ -992,6 +992,8 @@ export function createBackendWith(deps: BackendCoreDeps): Backend {
         }
         archiveLog.info(`归档完成 #${messageId}：${archived} 个文件，解压 ${extracted} 个${errors.length ? `；错误：${errors.slice(0, 3).join('；')}` : ''}`)
         phase('已完成归档，正在回信…')
+        // 归档成功就清零自动重试计数，避免记录一直显示「待重试」
+        if (archived > 0) repos.clearMessageAutoRetry(messageId)
         repos.updateMessageStatus(messageId, archived > 0 ? 'done' : 'failed', errors.length ? errors.join('；') : null)
         repos.updateMessageReplyStatus(messageId, 'pending', null)
         emit({ type: 'delivery:changed', messageId })
@@ -1051,9 +1053,24 @@ export function createBackendWith(deps: BackendCoreDeps): Backend {
       }
       const target = repos.resetMessageForDownloadRetry(messageId)
       if (!target) return { ok: false, message: '找不到这封邮件' }
+      repos.clearMessageAutoRetry(messageId)
       emit({ type: 'dashboard:changed' })
       const r = await scheduler.reprocess(target.accountId, [target.imapUid])
-      return { ok: r.processed > 0, message: r.processed > 0 ? undefined : '重新下载失败，请稍后再试' }
+      if (r.processed === 0) {
+        // 重新拉取失败时不要停在「处理中」，否则记录会一直显示在下载中
+        const current = repos.getMessage(messageId)
+        if (current && current.status === 'queued') {
+          repos.updateMessageStatus(
+            messageId,
+            'failed',
+            '重新下载失败（邮件可能已被删除或网络中断），可稍后再点「重试下载」'
+          )
+          emit({ type: 'message:upserted', record: repos.getRecordById(messageId)! })
+        }
+        emit({ type: 'dashboard:changed' })
+        return { ok: false, message: '重新下载失败，请稍后再试' }
+      }
+      return { ok: true }
     },
     /** 登录窗口关闭后：自动重试所有等待 QQ 登录的超大附件 */
     async retryQqWaiting(): Promise<number> {

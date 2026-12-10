@@ -40,7 +40,7 @@ export async function openQqLogin(accountId: number, parent: BrowserWindow, onCl
     width: 1120,
     height: 790,
     autoHideMenuBar: true,
-    title: 'QQ 邮箱官网登录',
+    title: 'QQ 邮箱登录（登录后可关闭此窗口）',
     webPreferences: {
       session: qqWebSession(accountId),
       sandbox: true,
@@ -61,6 +61,15 @@ export async function openQqLogin(accountId: number, parent: BrowserWindow, onCl
     }
   })
   window.on('page-title-updated', (event) => event.preventDefault())
+  // 登录窗口可以随时关掉：Esc 或 Cmd/Ctrl+W 只关这个窗口，不影响主界面
+  window.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return
+    const key = input.key.toLowerCase()
+    if (key === 'escape' || (key === 'w' && (input.meta || input.control))) {
+      event.preventDefault()
+      window.close()
+    }
+  })
   window.webContents.on('will-navigate', (event) => {
     if (!qqLoginUrl(event.url)) event.preventDefault()
   })

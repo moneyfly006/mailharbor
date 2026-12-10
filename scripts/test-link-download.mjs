@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:https'
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { once } from 'node:events'
@@ -123,7 +124,9 @@ try {
       await delay(100)
     }
     assert.equal(record?.status, 'done', record?.error ?? JSON.stringify(requests))
-    assert.deepEqual(await readFile(join(archiveDir, '图稿.zip')), archiveFixture)
+    // 解压在后台队列里跑，等解压产物落地；压缩包按现有规则解压成功后删除
+    const extractDeadline = Date.now() + 30_000
+    while (!existsSync(join(archiveDir, 'content.txt')) && Date.now() < extractDeadline) await delay(200)
     assert.deepEqual(await readFile(join(archiveDir, 'content.txt')), fixture)
     assert.equal(actualFileRequests, 1)
     console.log('通过：QQ 中转站链接在后台自动点击、带会话下载、归档和解压')

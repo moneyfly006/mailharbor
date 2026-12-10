@@ -78,6 +78,9 @@ export function Records(): JSX.Element {
   const [dlSettings, setDlSettings] = useState<{ timeoutSec: number; attempts: number; extract: boolean; chunkMB: number; parallel: boolean; conn: number; spam: boolean; autoRetry: boolean; gmail: boolean; conns: number } | null>(null)
   const [dlPanelOpen, setDlPanelOpen] = useState(false)
   const [bulkRetrying, setBulkRetrying] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false)
+  const [bulkDeleting, setBulkDeleting] = useState(false)
   const searchRef = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
@@ -235,6 +238,38 @@ export function Records(): JSX.Element {
   }
 
   const rows = result?.rows ?? []
+
+  const pageIds = rows.map((r) => r.id)
+  const allChecked = pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id))
+  const toggleAll = (): void => setSelectedIds(allChecked ? new Set() : new Set(pageIds))
+  const toggleOne = (id: number): void =>
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  const deleteSelected = async (): Promise<void> => {
+    setBulkDeleting(true)
+    let ok = 0
+    try {
+      for (const id of [...selectedIds]) {
+        try {
+          const r = await api.records.delete(id)
+          if (r.ok) ok += 1
+        } catch {
+          /* 单条失败继续，最后统一提示 */
+        }
+      }
+      pushToast(ok > 0 ? 'success' : 'error', `已删除 ${ok} / ${selectedIds.size} 条记录`, '文件夹里已归档的文件不受影响')
+      setSelectedIds(new Set())
+      setBulkDeleteOpen(false)
+      reload()
+      refreshDashboard()
+    } finally {
+      setBulkDeleting(false)
+    }
+  }
 
   /** 下载阶段就失败（没有可重试的失败路径）的邮件：用「重试下载」重新拉取 */
   const failedDownloadRows = rows.filter(
@@ -723,6 +758,17 @@ export function Records(): JSX.Element {
             {fmtNumber(total)} 条{loading ? ' · 加载中…' : ''}
           </span>
           <div className="right">
+            {selectedIds.size > 0 ? (
+              <>
+                <StatusBadge tone="outline">已选 {selectedIds.size} 条</StatusBadge>
+                <Button size="sm" variant="danger" icon="trash" onClick={() => setBulkDeleteOpen(true)}>
+                  删除所选
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>
+                  取消选择
+                </Button>
+              </>
+            ) : null}
             {failedCount > 0 ? <StatusBadge tone="warn">本页 {failedCount} 条路径待重试</StatusBadge> : null}
             {hasFilters ? <StatusBadge tone="outline">已筛选</StatusBadge> : null}
           </div>
@@ -760,9 +806,10 @@ export function Records(): JSX.Element {
           ) : (
             <table className="rec-table">
               <colgroup>
-                <col style={{ width: 118 }} />
-                <col style={{ width: 88 }} />
-                <col style={{ width: 140 }} />
+                <col style={{ width: 34 }} />
+                <col style={{ width: 138 }} />
+                <col style={{ width: 104 }} />
+                <col style={{ width: 156 }} />
                 <col />
                 <col style={{ width: 92 }} />
                 <col style={{ width: 108 }} />
@@ -771,6 +818,19 @@ export function Records(): JSX.Element {
               </colgroup>
               <thead>
                 <tr>
+                  <th className="rec-check-col">
+                    <input
+                      type="checkbox"
+                      className="rec-check"
+                      aria-label={allChecked ? '取消全选本页' : '全选本页'}
+                      title={allChecked ? '取消全选本页' : '全选本页'}
+                      checked={allChecked}
+                      ref={(el) => {
+                        if (el) el.indeterminate = !allChecked && pageIds.some((id) => selectedIds.has(id))
+                      }}
+                      onChange={toggleAll}
+                    />
+                  </th>
                   <th>
                     时间 <span className="sort">↓</span>
                   </th>
@@ -792,7 +852,16 @@ export function Records(): JSX.Element {
                   const savedDelivery = deliveries.find((d) => d.savedPath)
                   const isProcessing = row.status === 'queued'
                   return (
-                    <tr key={row.id} className={cls(isProcessing && 'is-new')}>
+                    <tr key={row.id} className={cls(isProcessing && 'is-new', selectedIds.has(row.id) && 'is-selected')}>
+                      <td className="rec-check-col">
+                        <input
+                          type="checkbox"
+                          className="rec-check"
+                          aria-label={`选择记录 ${row.subject}`}
+                          checked={selectedIds.has(row.id)}
+                          onChange={() => toggleOne(row.id)}
+                        />
+                      </td>
                       <td>
                         <span className="t-time">{fmtDateTime(row.receivedAt)}</span>
                       </td>
@@ -1145,6 +1214,17 @@ export function Records(): JSX.Element {
       </section>
 
       <ConfirmDialog
+        open={bulkDeleteOpen}
+        title={`删除选中的 ${selectedIds.size} 条记录？`}
+        subtitle="只删除列表里的记录，不会删除已归档的文件"
+        detail="记录、附件状态、投递与回信记录都会删除；已归档到文件夹里的文件不受影响。"
+        confirmText={`删除 ${selectedIds.size} 条`}
+        danger
+        onCancel={() => setBulkDeleteOpen(false)}
+        onConfirm={() => void deleteSelected()}
+      />
+
+      <ConfirmDialog
         open={deleteTarget != null}
         title="删除这条下载记录？"
         subtitle={`「${deleteTarget?.subject ?? ''}」`}
@@ -1161,6 +1241,11 @@ export function Records(): JSX.Element {
               if (r.ok) {
                 pushToast('success', '已删除记录', '文件夹里的文件没有动')
                 setDeleteTarget(null)
+                setSelectedIds((prev) => {
+                  const next = new Set(prev)
+                  next.delete(deleteTarget.id)
+                  return next
+                })
                 reload()
                 refreshDashboard()
               } else pushToast('warn', '删除失败', r.message ?? '请重试')

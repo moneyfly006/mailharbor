@@ -199,6 +199,30 @@
   background: rgba(22, 32, 43, 0.026);
 }
 
+/* 批量选择：首列复选框 + 选中行高亮 */
+.rec-check-col {
+  padding-left: 4px !important;
+  padding-right: 2px !important;
+  text-align: center;
+}
+
+.rec-check {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--color-accent);
+  vertical-align: middle;
+}
+
+.rec-table tr.is-selected td {
+  background: rgba(200, 66, 45, 0.07);
+}
+
+.rec-table tr.is-selected:hover td {
+  background: rgba(200, 66, 45, 0.1);
+}
+
 .rec-table tr.is-new td {
   background: rgba(200, 66, 45, 0.035);
 }
@@ -472,8 +496,8 @@
     width: 116px;
   }
 
-  .rec-table th:nth-child(2),
-  .rec-table td:nth-child(2) {
+  .rec-table th:nth-child(3),
+  .rec-table td:nth-child(3) {
     display: none;
   }
 }

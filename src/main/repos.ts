@@ -719,9 +719,10 @@ export function listManualNeededForRetry(limit = 2): Array<{ id: number; account
     .prepare(
       `SELECT id, account_id, links, auto_retry_count FROM messages
        WHERE status='manual_needed' AND received_at > ? AND auto_retry_count < 3
+         AND (next_retry_at IS NULL OR next_retry_at <= ?)
        ORDER BY id DESC LIMIT ?`
     )
-    .all(Date.now() - 7 * 86400_000, limit) as Array<{ id: number; account_id: number; links: string | null; auto_retry_count: number }>
+    .all(Date.now() - 7 * 86400_000, Date.now(), limit) as Array<{ id: number; account_id: number; links: string | null; auto_retry_count: number }>
 }
 
 /** 自动重试队列：状态为 partial/failed、已到重试时间、且当前没有正在下载的附件 */
@@ -760,6 +761,11 @@ export function bumpMessageAutoRetry(id: number, nextRetryAt: number | null): nu
 
 export function clearMessageAutoRetry(id: number): void {
   db().prepare('UPDATE messages SET auto_retry_count=0, next_retry_at=NULL WHERE id=?').run(id)
+}
+
+/** 只安排下一次自动重试时间，不增加重试次数（pipeline 失败后用它退避，避免每 30 秒狂试） */
+export function scheduleMessageNextRetry(id: number, at: number): void {
+  db().prepare('UPDATE messages SET next_retry_at=?, updated_at=? WHERE id=?').run(at, now(), id)
 }
 
 /** 找出长时间停在 queued 且附件仍未下载的邮件（软件被关闭/网络中断留下的"处理中"） */

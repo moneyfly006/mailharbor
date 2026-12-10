@@ -207,8 +207,21 @@ export class MailPipeline {
     })
     const messageId = up.id
 
-    // 邮件里只有文件链接时，优先使用已启用的网页下载账号。
-    if (msg.parts.length === 0 && hitRules.length > 0 && isBigAttachmentMail(msg.bodyLinks)) {
+    // 邮件里只有文件链接（或只剩内嵌图标等非图稿附件）时，优先使用已启用的网页下载账号。
+    // QQ 超大附件邮件的正文里常带 icon_att.gif 之类的内嵌图片，以前会因此整封判「类型不符」，
+    // 导致超大附件永远不自动下载——这里按「有没有规则允许的附件」判断，而不是「附件数是否为 0」。
+    const allowedPartsPreview = msg.parts.filter((part) =>
+      hitRules.some(
+        ({ rule }) =>
+          isAllowedAttachment(part.filename, part.mimeType, rule.fileTypes) ||
+          isAllowedAttachment(part.filename, part.mimeType, BUSINESS_DEFAULT_TYPES)
+      )
+    )
+    if (
+      hitRules.length > 0 &&
+      isBigAttachmentMail(msg.bodyLinks) &&
+      (msg.parts.length === 0 || allowedPartsPreview.length === 0)
+    ) {
       repos.updateMessageMatch(messageId, {
         matchedRuleId: hitRules[0]!.rule.id,
         matchedKeyword: hitRules[0]!.rule.keyword,
@@ -251,7 +264,8 @@ export class MailPipeline {
                 targetPath: target.path, required: target.required
               })
             }
-            // 下载成功：清掉上一次失败遗留的 error，避免记录还显示旧原因
+            // 下载成功：清掉上一次失败遗留的 error 和自动重试计数，避免记录还显示旧原因/一直转圈
+            repos.clearMessageAutoRetry(messageId)
             repos.updateMessageStatus(messageId, 'queued', null)
             repos.createDeliveries(items)
             repos.updateMessageReplyStatus(messageId, this.initialReplyStatus(account, msg, rules), null)
@@ -275,6 +289,8 @@ export class MailPipeline {
               this.log.warn(`QQ 超大附件下载失败（#${messageId}）：${raw}`)
             }
             repos.updateMessageStatus(messageId, 'failed', message)
+            // 交给自动重试时先退避 1 分钟，避免每 30 秒开一次几百 MB 的下载
+            repos.scheduleMessageNextRetry(messageId, Date.now() + 60_000)
             repos.updateMessageReplyStatus(messageId, 'disabled', '超大附件下载失败，不自动回信')
             this.emitRecord(messageId)
             return fallbackOutcome(messageId, 'failed')
@@ -338,6 +354,7 @@ export class MailPipeline {
       this.log.info(`未命中关键词，但命中兜底路径：${fallbackPath}（${allowed.length} 个附件）`)
       const downloaded = await this.downloadAll(account, provider, messageId, msg, allowed)
       if (!downloaded) return fallbackOutcome(messageId, 'failed')
+      repos.clearMessageAutoRetry(messageId)
       repos.createDeliveries(
         downloaded.map((a) => ({
           messageId,
@@ -375,6 +392,28 @@ export class MailPipeline {
       hitRules.some(({ rule }) => isAllowedAttachment(p.filename, p.mimeType, typesOf(rule.id)))
     )
     if (allowedParts.length === 0) {
+      // 超大附件链接但本站无法自动下载（例如没有登录 QQ 网页、或是其它网盘）：提示手动，而不是「类型不符」
+      if (isBigAttachmentMail(msg.bodyLinks)) {
+        const linked = this.deps.linkedFiles
+        const canLink = linked ? msg.bodyLinks.some((link) => linked.supports(account, link)) : false
+        repos.updateMessageMatch(messageId, {
+          matchedRuleId: hitRules[0]!.rule.id,
+          matchedKeyword: hitRules[0]!.rule.keyword,
+          matchSource: hitRules[0]!.hit.source
+        })
+        repos.clearMessageAutoRetry(messageId)
+        repos.updateMessageStatus(
+          messageId,
+          'manual_needed',
+          canLink
+            ? '邮件正文含有超大附件链接，可点「下载并归档」由软件自动下载（也可手动下载后归档）。'
+            : '检测到超大附件链接，但当前没有可用的下载会话：请到「邮箱账户」页点「登录 QQ 网页」，登录后会自动重新下载。'
+        )
+        repos.updateMessageReplyStatus(messageId, 'disabled', '等待超大附件下载归档后再回信')
+        this.log.info(`超大附件链接暂无可用下载方式：${msg.subject} → manual_needed`)
+        this.emitRecord(messageId)
+        return fallbackOutcome(messageId, 'manual_needed')
+      }
       repos.updateMessageMatch(messageId, {
         matchedRuleId: hitRules[0]!.rule.id,
         matchedKeyword: hitRules[0]!.rule.keyword,
@@ -391,10 +430,12 @@ export class MailPipeline {
     // ---------------- 下载附件 ----------------
     const downloaded = await this.downloadAll(account, provider, messageId, msg, allowedParts)
     if (!downloaded) {
+      repos.scheduleMessageNextRetry(messageId, Date.now() + 60_000)
       repos.updateMessageReplyStatus(messageId, 'disabled', '附件下载失败，不自动回信')
       this.emitRecord(messageId)
       return fallbackOutcome(messageId, 'failed')
     }
+    repos.clearMessageAutoRetry(messageId)
 
     // ---------------- 生成 deliveries（规则 × target × 附件） ----------------
     const items: Array<{ messageId: number; attachmentId: number; targetId: number; targetPath: string; required: boolean }> = []
