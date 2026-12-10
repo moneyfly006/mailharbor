@@ -159,10 +159,20 @@ export async function downloadLinkedFile(options: {
   const tryCapturedDownload = async (): Promise<boolean> => {
     const list = qqCapturedUrls.get(options.messageId) ?? []
     const candidate =
-      list.find((u) => /\.(zip|rar|7z|tar|gz|tif|tiff|jpg|jpeg|png|pdf|psd|ai|cdr|eps)(\?|$)/i.test(u)) ?? list[0]
+      list.find((u) => /gzc-dfsdown/i.test(u) && /\.(zip|rar|7z|tar|gz|tif|tiff|jpg|jpeg|png|pdf|psd|ai|cdr|eps)(\?|$)/i.test(u)) ??
+      list.find((u) => /gzc-dfsdown/i.test(u)) ??
+      list.find((u) => /\.(zip|rar|7z|tar|gz|tif|tiff|jpg|jpeg|png|pdf|psd|ai|cdr|eps)(\?|$)/i.test(u)) ??
+      list[0]
     if (!candidate) return false
     capturedTried = true
-    log.info('抓取到 QQ 中转站真实下载直链，改用多线程直连下载', { url: candidate.slice(0, 100) })
+    log.info(`抓取到 QQ 中转站真实下载直链：${candidate.slice(0, 120)}`)
+    const pageUrl = (() => {
+      try {
+        return win.webContents.getURL() || 'https://mail.qq.com/'
+      } catch {
+        return 'https://mail.qq.com/'
+      }
+    })()
     try {
       const cookies = await browserSession.cookies.get({ url: candidate })
       const cookieHeader = cookies.map((c) => `${c.name}=${c.value}`).join('; ')
@@ -194,6 +204,7 @@ export async function downloadLinkedFile(options: {
         url: candidate,
         cookies: cookieHeader,
         dest,
+        headers: { Referer: pageUrl, Origin: 'https://mail.qq.com', 'Accept-Language': 'zh-CN,zh;q=0.9' },
         isPaused: options.isPaused,
         isCancelled: () => aborted || (options.isCancelled?.() ?? false),
         connections: Math.max(2, Math.min(32, options.connections ?? 8)),
@@ -231,6 +242,7 @@ export async function downloadLinkedFile(options: {
         finishRef?.({ path: dest, filename })
         return true
       }
+      log.warn(`直链下载失败（回退按钮点击）：${candidate.slice(0, 120)}`)
       capturedTried = false
       return false
     } catch (e) {
@@ -618,6 +630,8 @@ async function rangeDownload(opts: {
   cookies: string
   dest: string
   connections: number
+  /** 额外请求头（QQ CDN 防盗链常校验 Referer/Origin） */
+  headers?: Record<string, string>
   isPaused?: () => boolean
   isCancelled?: () => boolean
   onProgress: (received: number, total: number) => void
@@ -631,6 +645,7 @@ async function rangeDownload(opts: {
     ...(opts.cookies ? { Cookie: opts.cookies } : {}),
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
     Accept: '*/*',
+    ...(opts.headers ?? {}),
     ...extra
   })
 
@@ -655,9 +670,10 @@ async function rangeDownload(opts: {
       req.end()
     })
 
-  // 探测 Range 支持
+  // 探测 Range 支持（失败时把状态码写进日志，便于定位防盗链/登录问题）
   const probe = await request('bytes=0-1')
   if (probe.statusCode !== 206) {
+    log.warn(`直链探测失败：HTTP ${probe.statusCode ?? '?'} ${opts.url.slice(0, 120)}`)
     probe.resume()
     return false
   }

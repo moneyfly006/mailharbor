@@ -119,6 +119,8 @@ export class MailPipeline {
   private deps: PipelineDeps
   private log: Logger
   private linkedDownloads = new Set<number>()
+  /** 同一封邮件只允许一个 pipeline 处理实例（自动重试/手动重试/IDLE 并发触发时防止互相覆盖状态） */
+  private processing = new Set<string>()
 
   constructor(deps: PipelineDeps) {
     this.deps = deps
@@ -133,6 +135,32 @@ export class MailPipeline {
    * 处理一封新邮件（按 account 串行调用；内部 catch 掉业务错误并写状态，避免整批中断）。
    */
   async process(
+    account: Account,
+    provider: AttachmentDownloader,
+    msg: InboundMessage,
+    mailbox = 'INBOX'
+  ): Promise<ProcessOutcome> {
+    const existing = repos.getMessageByUid(account.id, msg.uid)
+    const lockKey = existing ? `m:${existing.id}` : `u:${account.id}:${msg.uid}`
+    if (this.processing.has(lockKey)) {
+      this.log.debug(`邮件 UID=${msg.uid} 正在处理中，忽略重复触发`)
+      return {
+        messageId: existing?.id ?? 0,
+        status: existing?.status ?? 'queued',
+        matchedRuleIds: [],
+        deliveryCount: 0,
+        skipped: true
+      }
+    }
+    this.processing.add(lockKey)
+    try {
+      return await this.processInner(account, provider, msg, mailbox)
+    } finally {
+      this.processing.delete(lockKey)
+    }
+  }
+
+  private async processInner(
     account: Account,
     provider: AttachmentDownloader,
     msg: InboundMessage,
